@@ -68,8 +68,36 @@ enum SpoofStatus: Equatable {
     }
 }
 
+struct CameraRequest: Equatable {
+    let id = UUID()
+    let coordinate: CLLocationCoordinate2D
+
+    static func == (lhs: CameraRequest, rhs: CameraRequest) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+enum SpoofSessionError: LocalizedError {
+    case missingPairingFile
+    case noFavoriteSaved
+    case vpnNotConnected
+
+    var errorDescription: String? {
+        switch self {
+        case .missingPairingFile:
+            return "Import an RPPairing file in Settings first."
+        case .noFavoriteSaved:
+            return "No favorite place saved yet. Open Locus and star a location first."
+        case .vpnNotConnected:
+            return "LocalDevVPN is not connected. Connect LocalDevVPN and try again."
+        }
+    }
+}
+
 @MainActor
 final class SpoofSession: ObservableObject {
+    static let shared = SpoofSession()
+
     @Published var status: SpoofStatus = .idle
     @Published var pin: CLLocationCoordinate2D?
     @Published var simulated: CLLocationCoordinate2D?
@@ -81,6 +109,9 @@ final class SpoofSession: ObservableObject {
 
     @Published var favorites: [SavedPlace] = []
     @Published var recents: [SavedPlace] = []
+    @Published var defaultFavoriteID: String?
+    @Published var cameraRequest: CameraRequest?
+    @Published var pendingQuickStartPlace: SavedPlace?
 
     private var resendTimer: Timer?
     private var healthTimer: Timer?
@@ -90,12 +121,10 @@ final class SpoofSession: ObservableObject {
     private var joystickVector: CGVector = .zero
     private let locationKeeper = BackgroundKeepAlive()
 
-    private let favoritesKey = "locus.favorites"
-    private let recentsKey = "locus.recents"
-
     init() {
-        favorites = SavedPlace.load(key: favoritesKey)
-        recents = SavedPlace.load(key: recentsKey)
+        favorites = SavedPlace.load(key: SavedPlace.favoritesKey)
+        recents = SavedPlace.load(key: SavedPlace.recentsKey)
+        defaultFavoriteID = UserDefaults.standard.string(forKey: SavedPlace.defaultFavoriteIDKey)
     }
 
     var isSpoofing: Bool {
@@ -104,36 +133,190 @@ final class SpoofSession: ObservableObject {
         return false
     }
 
+    var quickStartPlace: SavedPlace? {
+        if let defaultFavoriteID,
+           let match = favorites.first(where: { $0.id == defaultFavoriteID }) {
+            return match
+        }
+        return favorites.first
+    }
+
+    func setDefaultFavorite(_ place: SavedPlace?) {
+        defaultFavoriteID = place?.id
+        if let id = place?.id {
+            UserDefaults.standard.set(id, forKey: SavedPlace.defaultFavoriteIDKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: SavedPlace.defaultFavoriteIDKey)
+        }
+    }
+
+    func requestCameraFocus(on coordinate: CLLocationCoordinate2D) {
+        cameraRequest = CameraRequest(coordinate: coordinate)
+    }
+
     func teleport(to coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
         guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
+            lastError = SpoofSessionError.missingPairingFile.localizedDescription
             return
         }
         pin = coordinate
         apply(coordinate, pairing: pairing, markRecent: true)
     }
 
+    func teleportAsync(
+        to coordinate: CLLocationCoordinate2D,
+        placeName: String? = nil,
+        pairing: PairingStore,
+        waitForVPNSeconds: Double = 5.0,
+        maxAttempts: Int = 5
+    ) async -> Result<Void, Error> {
+        pairing.refresh()
+        guard pairing.hasPairingFile else {
+            let err = SpoofSessionError.missingPairingFile
+            lastError = err.localizedDescription
+            return .failure(err)
+        }
+
+        routeTask?.cancel()
+        routeTask = nil
+        stopJoystick()
+
+        pin = coordinate
+        requestCameraFocus(on: coordinate)
+        lastError = nil
+        isBusy = true
+        if status == .idle || status.isDropped {
+            status = .connecting
+        }
+
+        if waitForVPNSeconds > 0, !LocalDevVPN.isConnected {
+            let deadline = Date().addingTimeInterval(waitForVPNSeconds)
+            while !LocalDevVPN.isConnected && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+
+        let lat = coordinate.latitude
+        let lon = coordinate.longitude
+        let pairingPath = pairing.pairingPath
+        let deviceIP = TunnelConfig.targetIP
+        let totalAttempts = max(1, maxAttempts)
+
+        for attempt in 1...totalAttempts {
+            let result = await Task.detached(priority: .userInitiated) {
+                LocationEngine.set(
+                    latitude: lat,
+                    longitude: lon,
+                    pairingPath: pairingPath,
+                    deviceIP: deviceIP
+                )
+            }.value
+
+            switch result {
+            case .success:
+                isBusy = false
+                handleApplySuccess(coordinate, pairing: pairing, markRecent: true, placeName: placeName)
+                return .success(())
+            case .failure(let error):
+                if (error == .tunnelCreate || error == .remoteServer) && attempt < totalAttempts {
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    continue
+                }
+                isBusy = false
+                handleApplyFailure(error)
+                return .failure(error)
+            }
+        }
+
+        isBusy = false
+        let fallbackError = LocationEngineError.tunnelCreate
+        handleApplyFailure(fallbackError)
+        return .failure(fallbackError)
+    }
+
     func stop(pairing: PairingStore) {
+        Task {
+            _ = await stopAsync(pairing: pairing)
+        }
+    }
+
+    func stopAsync(pairing: PairingStore) async -> Result<Void, Error> {
         routeTask?.cancel()
         routeTask = nil
         stopJoystick()
         stopResend()
         stopHealth()
+        pendingQuickStartPlace = nil
         isBusy = true
-        let result = LocationEngine.clear()
+
+        pairing.refresh()
+        let pairingPath: String? = pairing.hasPairingFile ? pairing.pairingPath : nil
+        let deviceIP = TunnelConfig.targetIP
+
+        let result = await Task.detached(priority: .userInitiated) {
+            LocationEngine.clear(pairingPath: pairingPath, deviceIP: deviceIP)
+        }.value
+
         isBusy = false
         switch result {
         case .success:
             simulated = nil
             status = .idle
+            lastError = nil
             endBackground()
             // Keep location updates running so the map puck / locate button
             // can return to the real GPS fix (not the leftover pin).
             locationKeeper.start()
+            return .success(())
         case .failure(let error):
             lastError = error.localizedDescription
             status = .dropped(error.localizedDescription)
             postDropNotification(error.localizedDescription)
+            return .failure(error)
+        }
+    }
+
+    func quickStart(place: SavedPlace? = nil, pairing: PairingStore) {
+        guard let target = place ?? quickStartPlace else {
+            lastError = SpoofSessionError.noFavoriteSaved.localizedDescription
+            return
+        }
+        pairing.refresh()
+        guard pairing.hasPairingFile else {
+            lastError = SpoofSessionError.missingPairingFile.localizedDescription
+            return
+        }
+
+        pin = target.coordinate
+        requestCameraFocus(on: target.coordinate)
+
+        if LocalDevVPN.isConnected {
+            Task {
+                _ = await teleportAsync(
+                    to: target.coordinate,
+                    placeName: target.name,
+                    pairing: pairing,
+                    waitForVPNSeconds: 2.0,
+                    maxAttempts: 4
+                )
+            }
+        } else {
+            pendingQuickStartPlace = target
+            LocalDevVPN.openOrInstall()
+        }
+    }
+
+    func resumePendingQuickStartIfNeeded(pairing: PairingStore) {
+        guard let target = pendingQuickStartPlace else { return }
+        pendingQuickStartPlace = nil
+        Task {
+            _ = await teleportAsync(
+                to: target.coordinate,
+                placeName: target.name,
+                pairing: pairing,
+                waitForVPNSeconds: 5.0,
+                maxAttempts: 5
+            )
         }
     }
 
@@ -232,7 +415,7 @@ final class SpoofSession: ObservableObject {
         }
         favorites.removeAll { $0.id == place.id }
         favorites.insert(place, at: 0)
-        SavedPlace.save(favorites, key: favoritesKey)
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
     }
 
     func renameFavorite(_ place: SavedPlace, to name: String) {
@@ -240,17 +423,20 @@ final class SpoofSession: ObservableObject {
         guard !trimmed.isEmpty,
               let index = favorites.firstIndex(where: { $0.id == place.id }) else { return }
         favorites[index].name = trimmed
-        SavedPlace.save(favorites, key: favoritesKey)
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
     }
 
     func removeFavorite(_ place: SavedPlace) {
         favorites.removeAll { $0.id == place.id }
-        SavedPlace.save(favorites, key: favoritesKey)
+        SavedPlace.save(favorites, key: SavedPlace.favoritesKey)
+        if defaultFavoriteID == place.id {
+            setDefaultFavorite(nil)
+        }
     }
 
     func removeRecent(_ place: SavedPlace) {
         recents.removeAll { $0.id == place.id }
-        SavedPlace.save(recents, key: recentsKey)
+        SavedPlace.save(recents, key: SavedPlace.recentsKey)
     }
 
     /// Best display name for starring the current pin (search title, matching recent, etc.).
@@ -301,25 +487,42 @@ final class SpoofSession: ObservableObject {
         isBusy = false
         switch result {
         case .success:
-            simulated = coordinate
-            pin = coordinate
-            status = .active
-            lastError = nil
-            beginBackground()
-            locationKeeper.start()
-            startResend(pairing: pairing)
-            startHealth(pairing: pairing)
-            if markRecent {
+            handleApplySuccess(coordinate, pairing: pairing, markRecent: markRecent, placeName: nil)
+        case .failure(let error):
+            handleApplyFailure(error)
+        }
+    }
+
+    private func handleApplySuccess(
+        _ coordinate: CLLocationCoordinate2D,
+        pairing: PairingStore,
+        markRecent: Bool,
+        placeName: String?
+    ) {
+        simulated = coordinate
+        pin = coordinate
+        status = .active
+        lastError = nil
+        beginBackground()
+        locationKeeper.start()
+        startResend(pairing: pairing)
+        startHealth(pairing: pairing)
+        if markRecent {
+            if let placeName, !placeName.isEmpty {
+                pushNamedRecent(name: placeName, coordinate: coordinate)
+            } else {
                 pushRecent(coordinate)
             }
-        case .failure(let error):
-            lastError = error.localizedDescription
-            if simulated != nil {
-                status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
-            } else {
-                status = .idle
-            }
+        }
+    }
+
+    private func handleApplyFailure(_ error: Error) {
+        lastError = error.localizedDescription
+        if simulated != nil {
+            status = .dropped(error.localizedDescription)
+            postDropNotification(error.localizedDescription)
+        } else {
+            status = .idle
         }
     }
 
@@ -396,7 +599,7 @@ final class SpoofSession: ObservableObject {
         }
         recents.insert(place, at: 0)
         if recents.count > 20 { recents = Array(recents.prefix(20)) }
-        SavedPlace.save(recents, key: recentsKey)
+        SavedPlace.save(recents, key: SavedPlace.recentsKey)
     }
 
     private func beginBackground() {

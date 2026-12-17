@@ -4,6 +4,7 @@ import NetworkExtension
 struct RootView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
     @State private var showPlaces = false
 
@@ -19,6 +20,11 @@ struct RootView: View {
             )
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                session.resumePendingQuickStartIfNeeded(pairing: pairing)
+            }
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -191,6 +197,36 @@ struct BottomControlsView: View {
                     .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
+
+                if session.isSpoofing {
+                    Button {
+                        session.stop(pairing: pairing)
+                    } label: {
+                        Label("Quick Stop", systemImage: "stop.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(Capsule().fill(LocusTheme.danger))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isBusy)
+                } else if session.quickStartPlace != nil {
+                    Button {
+                        session.quickStart(pairing: pairing)
+                    } label: {
+                        Label("Quick", systemImage: "bolt.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
+                            .background(Capsule().fill(LocusTheme.accent))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isBusy)
+                }
             }
 
             HStack(spacing: 10) {

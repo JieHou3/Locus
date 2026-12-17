@@ -4,6 +4,8 @@ import UIKit
 
 @MainActor
 final class PairingStore: ObservableObject {
+    static let shared = PairingStore()
+
     @Published private(set) var hasPairingFile = false
     @Published var lastError: String?
 

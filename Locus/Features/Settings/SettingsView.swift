@@ -96,6 +96,18 @@ struct SettingsView: View {
                     Text("Connect LocalDevVPN before teleporting. Default tunnel IP is 10.7.0.1. Start a spoof on Wi‑Fi first; it can keep working on cellular afterward.")
                 }
 
+                Section {
+                    LabeledContent("Default Favorite") {
+                        Text(session.quickStartPlace?.name ?? "None — star a place first")
+                            .foregroundStyle(session.quickStartPlace == nil ? .secondary : .primary)
+                            .lineLimit(1)
+                    }
+                } header: {
+                    Text("Shortcuts")
+                } footer: {
+                    Text("Use Apple Shortcuts with Start Teleport and Stop Teleport alongside Set VPN (LocalDevVPN) and Set Cellular Data when off Wi-Fi. Swipe right on a Favorite in Places to change the default.")
+                }
+
                 Section("Privacy") {
                     Text("Fully on-device. Favorites and recents stay in UserDefaults. No analytics, no accounts, nothing uploaded.")
                         .font(.footnote)
@@ -185,7 +197,15 @@ struct PlacesView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(session.favorites) { place in
-                        placeButton(place)
+                        placeButton(place, showDefaultBadge: true)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    session.setDefaultFavorite(place)
+                                } label: {
+                                    Label("Default", systemImage: "bolt.fill")
+                                }
+                                .tint(LocusTheme.accent)
+                            }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
                                     session.removeFavorite(place)
@@ -246,16 +266,29 @@ struct PlacesView: View {
         }
     }
 
-    private func placeButton(_ place: SavedPlace) -> some View {
-        Button {
+    private func placeButton(_ place: SavedPlace, showDefaultBadge: Bool = false) -> some View {
+        let isDefaultQuickStart = showDefaultBadge && session.quickStartPlace?.id == place.id
+        return Button {
+            session.requestCameraFocus(on: place.coordinate)
             session.teleport(to: place.coordinate, pairing: pairing)
             dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(place.name).foregroundStyle(.primary)
-                Text(String(format: "%.5f, %.5f", place.latitude, place.longitude))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(place.name).foregroundStyle(.primary)
+                    Text(String(format: "%.5f, %.5f", place.latitude, place.longitude))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if isDefaultQuickStart {
+                    Label("Default", systemImage: "bolt.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(LocusTheme.accent))
+                }
             }
         }
     }

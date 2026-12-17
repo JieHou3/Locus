@@ -2,6 +2,10 @@ import CoreLocation
 import Foundation
 
 struct SavedPlace: Identifiable, Codable, Equatable {
+    static let favoritesKey = "locus.favorites"
+    static let recentsKey = "locus.recents"
+    static let defaultFavoriteIDKey = "locus.defaultFavoriteID"
+
     var id: String { "\(latitude),\(longitude)" }
     var name: String
     var latitude: Double

@@ -122,6 +122,16 @@ struct MapHomeView: View {
         .onChange(of: session.pin?.latitude) { _, newValue in
             if newValue == nil { pinSelected = false }
         }
+        .onChange(of: session.cameraRequest) { _, request in
+            guard let request else { return }
+            withAnimation(.easeInOut(duration: 0.35)) {
+                position = .region(MKCoordinateRegion(
+                    center: request.coordinate,
+                    latitudinalMeters: 1200,
+                    longitudinalMeters: 1200
+                ))
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .locusImportGPX)) { note in
             guard let url = note.object as? URL else { return }
             importGPX(url)

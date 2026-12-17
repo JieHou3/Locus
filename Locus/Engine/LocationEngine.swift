@@ -1,7 +1,7 @@
 import Foundation
 import idevice
 
-enum LocationEngineError: LocalizedError {
+enum LocationEngineError: LocalizedError, Equatable {
     case invalidIP
     case pairingRead
     case tunnelCreate
@@ -56,7 +56,9 @@ enum LocationEngine {
     private static let locationSet: Int32 = 11
     private static let locationClear: Int32 = 12
 
-    static var isSessionActive: Bool { locationSimulation != nil }
+    static var isSessionActive: Bool {
+        queue.sync { locationSimulation != nil }
+    }
 
     static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.locationSet)
@@ -67,10 +69,13 @@ enum LocationEngine {
         return result
     }
 
-    static func clear() -> Result<Void, LocationEngineError> {
+    static func clear(
+        pairingPath: String? = nil,
+        deviceIP: String = TunnelConfig.targetIP
+    ) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.notActive)
         queue.sync {
-            let code = clearLocked()
+            let code = clearLocked(pairingPath: pairingPath, deviceIP: deviceIP)
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
         return result
@@ -95,16 +100,7 @@ enum LocationEngine {
         }
     }
 
-    private static func setLocked(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Int32 {
-        if let locationSimulation {
-            if let err = location_simulation_set(locationSimulation, latitude, longitude) {
-                idevice_error_free(err)
-                cleanup()
-            } else {
-                return ok
-            }
-        }
-
+    private static func openSimulationLocked(pairingPath: String, deviceIP: String) -> Int32 {
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = in_port_t(49152).bigEndian
@@ -152,6 +148,21 @@ enum LocationEngine {
         }
         // location_simulation_new consumes/owns remote server lifecycle alongside handle
         remoteServer = nil
+        return ok
+    }
+
+    private static func setLocked(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Int32 {
+        if let locationSimulation {
+            if let err = location_simulation_set(locationSimulation, latitude, longitude) {
+                idevice_error_free(err)
+                cleanup()
+            } else {
+                return ok
+            }
+        }
+
+        let openCode = openSimulationLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+        guard openCode == ok, let locationSimulation else { return openCode }
 
         if let setError = location_simulation_set(locationSimulation, latitude, longitude) {
             idevice_error_free(setError)
@@ -161,14 +172,29 @@ enum LocationEngine {
         return ok
     }
 
-    private static func clearLocked() -> Int32 {
-        guard let locationSimulation else { return locationClear }
-        let err = location_simulation_clear(locationSimulation)
-        cleanup()
-        if let err {
-            idevice_error_free(err)
-            return locationClear
+    private static func clearLocked(pairingPath: String?, deviceIP: String) -> Int32 {
+        if let locationSimulation {
+            let err = location_simulation_clear(locationSimulation)
+            cleanup()
+            if let err {
+                idevice_error_free(err)
+                return locationClear
+            }
+            return ok
         }
+
+        if let pairingPath,
+           FileManager.default.fileExists(atPath: pairingPath),
+           LocalDevVPN.isConnected {
+            let openCode = openSimulationLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+            if openCode == ok, let sim = locationSimulation {
+                if let err = location_simulation_clear(sim) {
+                    idevice_error_free(err)
+                }
+            }
+            cleanup()
+        }
+
         return ok
     }
 }
