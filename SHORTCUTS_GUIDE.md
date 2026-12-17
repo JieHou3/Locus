@@ -10,8 +10,8 @@
 
 ## 一、下载与安装新版 Locus.ipa
 
-1. 打开你自己的 GitHub 仓库，进入顶部 **Actions** 标签页。
-2. 点击最新成功的 **Build IPA** 工作流，在页面底部 **Artifacts** 下载 **`Locus-ipa`**，解压得到 `Locus.ipa`。（如果打上了 `v*` 标签，也可以直接在 **Releases** 页面下载 `Locus.ipa`。）
+1. 打开仓库的 **Releases** 页面：<https://github.com/JieHou3/Locus/releases>（或直接点击直链下载免解压文件：<https://github.com/JieHou3/Locus/releases/latest/download/Locus.ipa>）。
+2. 在最新版本下直接下载 **`Locus.ipa`**（无需解压；备用方式：也可在仓库顶部 **Actions** → 最新成功的 **Build IPA** → 页面底部 **Artifacts** 下载 `Locus-ipa` 后解压）。
 3. 使用 **SideStore / AltStore / Feather / LiveContainer / Sideloadly** 将 `Locus.ipa` 侧载安装到 iPhone。
 4. 安装后打开 Locus，确认已导入 **RPPairing** 文件（或完成 iOS 27 本机配对），并在星标栏（⭐ **Places**）至少保存一个收藏位置。
    - 默认会使用你收藏列表里的 **第一个位置**。
