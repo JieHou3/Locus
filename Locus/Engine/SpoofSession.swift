@@ -120,6 +120,9 @@ final class SpoofSession: ObservableObject {
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var joystickVector: CGVector = .zero
     private let locationKeeper = BackgroundKeepAlive()
+    private var consecutiveReconnectFailures = 0
+    private let maxReconnectFailures = 3
+    private var hasPostedDropNotification = false
 
     init() {
         favorites = SavedPlace.load(key: SavedPlace.favoritesKey)
@@ -246,6 +249,8 @@ final class SpoofSession: ObservableObject {
         stopJoystick()
         stopResend()
         stopHealth()
+        consecutiveReconnectFailures = 0
+        hasPostedDropNotification = false
         pendingQuickStartPlace = nil
         isBusy = true
 
@@ -513,6 +518,8 @@ final class SpoofSession: ObservableObject {
         pin = coordinate
         status = .active
         lastError = nil
+        consecutiveReconnectFailures = 0
+        hasPostedDropNotification = false
         beginBackground()
         locationKeeper.start(allowBackground: true)
         startResend(pairing: pairing)
@@ -529,14 +536,31 @@ final class SpoofSession: ObservableObject {
     private func handleApplyFailure(_ error: Error) {
         lastError = error.localizedDescription
         if simulated != nil {
+            consecutiveReconnectFailures += 1
             status = .dropped(error.localizedDescription)
-            postDropNotification(error.localizedDescription)
+            if !hasPostedDropNotification {
+                hasPostedDropNotification = true
+                postDropNotification(error.localizedDescription)
+            }
+            if consecutiveReconnectFailures >= maxReconnectFailures {
+                haltBackgroundActivity()
+            }
         } else {
             status = .idle
             endBackground()
             if UIApplication.shared.applicationState != .active {
                 locationKeeper.stop()
             }
+        }
+    }
+
+    private func haltBackgroundActivity() {
+        stopResend()
+        stopHealth()
+        stopJoystick()
+        endBackground()
+        if UIApplication.shared.applicationState != .active {
+            locationKeeper.stop()
         }
     }
 
@@ -557,7 +581,7 @@ final class SpoofSession: ObservableObject {
         resendTimer?.invalidate()
         resendTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
+                guard let self, self.isSpoofing, let sim = self.simulated, LocalDevVPN.isConnected else { return }
                 _ = LocationEngine.set(
                     latitude: sim.latitude,
                     longitude: sim.longitude,
@@ -578,13 +602,23 @@ final class SpoofSession: ObservableObject {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let sim = self.simulated else { return }
-                if case .dropped = self.status {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
-                } else if !LocationEngine.isSessionActive, self.isSpoofing {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
+                if self.consecutiveReconnectFailures >= self.maxReconnectFailures {
+                    self.haltBackgroundActivity()
+                    return
                 }
+                let needsReconnect: Bool
+                if case .dropped = self.status {
+                    needsReconnect = true
+                } else {
+                    needsReconnect = !LocationEngine.isSessionActive && self.isSpoofing
+                }
+                guard needsReconnect else { return }
+                guard LocalDevVPN.isConnected else {
+                    self.handleApplyFailure(LocationEngineError.tunnelCreate)
+                    return
+                }
+                self.status = .reconnecting
+                self.apply(sim, pairing: pairing, markRecent: false)
             }
         }
     }
@@ -635,7 +669,7 @@ final class SpoofSession: ObservableObject {
         content.title = "Locus spoof dropped"
         content.body = message
         content.sound = .default
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: "locus.spoof.dropped", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
