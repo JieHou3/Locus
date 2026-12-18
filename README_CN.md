@@ -52,19 +52,7 @@
 
 ## 一键启动与一键关闭（快捷指令配置指南）
 
-### 一键下载预置快捷指令（免手动编排）
-
-如果你不想手动一步步拼动作，直接在 iPhone Safari 点击下面两个链接即可下载并导入已签名的 `.shortcut` 快捷指令：
-
-- **一键开启定位**：[`Locus-Start.shortcut`](https://github.com/JieHou3/Locus/releases/latest/download/Locus-Start.shortcut)
-- **一键关闭定位**：[`Locus-Stop.shortcut`](https://github.com/JieHou3/Locus/releases/latest/download/Locus-Stop.shortcut)
-
-> **导入说明**：
-> 1. 这两个文件已通过苹果原生 `shortcuts sign --mode anyone` 签名，iPhone 可直接识别导入。
-> 2. 导入时（或在快捷指令编辑页中）根据提示为 `设定 VPN / Set VPN` 动作选择一次 **`LocalDevVPN`**（每台 iPhone 上的 VPN 配置 ID 不同，需要本机选择一次）。
-> 3. 预置快捷指令内部通过 `locus://start` 和 `locus://stop` 触发（为了兼容所有 SideStore / AltStore 个人免费签名后缀，做到下载即用）；如果你想在后台完全静默运行、不切回 Locus 前台界面，可以在快捷指令编辑页里把 `打开 URL` 动作替换成 Locus 原生的 `Start Teleport` / `Stop Teleport` 动作（详见下方手动教程）。
-
-你也可以按下方步骤使用内置 **App Intents**（`Start Teleport`、`Stop Teleport`、`Teleport to Coordinates`、`Is Spoofing`）手动搭建或微调：
+本分支内置了 **Apple 快捷指令原生动作**（`Start Teleport`、`Stop Teleport`、`Teleport to Coordinates`、`Is Spoofing`），配合 iOS 自带的 **快捷指令（Shortcuts）** 即可实现真正的「一键」操作：
 
 - **无 Wi‑Fi 时（仅蜂窝网络）**：自动连接 `LocalDevVPN` → 自动关闭蜂窝数据 → 传送到默认收藏位置 → **等待传送成功后**自动恢复蜂窝数据
 - **有 Wi‑Fi 时**：自动连接 `LocalDevVPN` → 跳过蜂窝数据开关 → 直接传送到默认收藏位置
