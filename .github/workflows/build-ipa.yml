@@ -50,11 +50,30 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Locus.app Payload/
           zip -qr Locus.ipa Payload
 
+      - name: Generate and sign Apple Shortcuts
+        run: |
+          python3 scripts/generate_shortcuts.py
+          shortcuts sign --mode anyone \
+            --input dist-shortcuts/Locus-Start.unsigned.shortcut \
+            --output dist-shortcuts/Locus-Start.shortcut
+          shortcuts sign --mode anyone \
+            --input dist-shortcuts/Locus-Stop.unsigned.shortcut \
+            --output dist-shortcuts/Locus-Stop.shortcut
+          ls -lh dist-shortcuts/
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: Locus-ipa
           path: Locus.ipa
+
+      - name: Upload Shortcuts artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Locus-shortcuts
+          path: |
+            dist-shortcuts/Locus-Start.shortcut
+            dist-shortcuts/Locus-Stop.shortcut
 
       - name: Publish unzipped IPA to GitHub Release (main)
         if: github.ref == 'refs/heads/main'
@@ -63,13 +82,19 @@ jobs:
           tag_name: latest
           name: Locus Latest IPA
           body: |
-            自动从 `main` 分支构建的免解压 `Locus.ipa`（可直接下载侧载，无需解压 zip）。
+            自动从 `main` 分支构建的免解压 `Locus.ipa` 与已签名的 Apple 快捷指令（可直接下载导入，无需解压）。
             - Commit: `${{ github.sha }}`
           make_latest: true
-          files: Locus.ipa
+          files: |
+            Locus.ipa
+            dist-shortcuts/Locus-Start.shortcut
+            dist-shortcuts/Locus-Stop.shortcut
 
       - name: Attach IPA to tagged GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Locus.ipa
+          files: |
+            Locus.ipa
+            dist-shortcuts/Locus-Start.shortcut
+            dist-shortcuts/Locus-Stop.shortcut

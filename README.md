@@ -45,7 +45,19 @@ If you don't need Shortcuts integration and run inside LiveContainer, file picke
 
 ## One-Tap Start & Stop (Apple Shortcuts Guide)
 
-With the built-in **App Intents** (`Start Teleport`, `Stop Teleport`, `Teleport to Coordinates`, `Is Spoofing`), you can pair Locus with Apple's **Shortcuts** app for true one-tap automation:
+### One-Click Download Ready-Made Shortcuts
+
+Prefer not to build the shortcuts manually? Download the pre-built, Apple-signed `.shortcut` files directly from Releases in iPhone Safari:
+
+- **One-Tap Start**: [`Locus-Start.shortcut`](https://github.com/JieHou3/Locus/releases/latest/download/Locus-Start.shortcut)
+- **One-Tap Stop**: [`Locus-Stop.shortcut`](https://github.com/JieHou3/Locus/releases/latest/download/Locus-Stop.shortcut)
+
+> **Import notes**:
+> 1. These files are signed with Apple's native `shortcuts sign --mode anyone` so iOS imports them directly.
+> 2. When prompted during import (or in the shortcut editor), choose **`LocalDevVPN`** once for the `Set VPN` action (VPN configuration IDs are unique to each iPhone).
+> 3. The downloadable shortcuts use `locus://start` and `locus://stop` so they work across all SideStore / AltStore personal Team IDs. If you want silent background execution without bringing Locus to the foreground, you can swap the `Open URLs` action for Locus's native `Start Teleport` / `Stop Teleport` App Intent action inside the Shortcuts editor (guide below).
+
+With the built-in **App Intents** (`Start Teleport`, `Stop Teleport`, `Teleport to Coordinates`, `Is Spoofing`), you can also build or customize them in Apple's **Shortcuts** app:
 
 - **Off Wi‑Fi (Cellular only)**: Connect `LocalDevVPN` → Turn off Cellular Data → Wait 1s → Teleport to default Favorite → Turn Cellular Data back on **only after teleport succeeds**
 - **On Wi‑Fi**: Connect `LocalDevVPN` → Skip toggling Cellular Data → Teleport directly to default Favorite
