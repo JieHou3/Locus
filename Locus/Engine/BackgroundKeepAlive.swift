@@ -10,16 +10,18 @@ final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         manager.pausesLocationUpdatesAutomatically = false
-        manager.allowsBackgroundLocationUpdates = true
+        manager.allowsBackgroundLocationUpdates = false
         manager.showsBackgroundLocationIndicator = false
     }
 
-    func start() {
+    func start(allowBackground: Bool = false) {
         manager.requestAlwaysAuthorization()
+        manager.allowsBackgroundLocationUpdates = allowBackground
         manager.startUpdatingLocation()
     }
 
     func stop() {
+        manager.allowsBackgroundLocationUpdates = false
         manager.stopUpdatingLocation()
     }
 

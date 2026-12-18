@@ -264,9 +264,12 @@ final class SpoofSession: ObservableObject {
             status = .idle
             lastError = nil
             endBackground()
-            // Keep location updates running so the map puck / locate button
-            // can return to the real GPS fix (not the leftover pin).
-            locationKeeper.start()
+            // Only keep foreground location updates running while the app is open.
+            if UIApplication.shared.applicationState == .active {
+                locationKeeper.start(allowBackground: false)
+            } else {
+                locationKeeper.stop()
+            }
             return .success(())
         case .failure(let error):
             lastError = error.localizedDescription
@@ -327,7 +330,14 @@ final class SpoofSession: ObservableObject {
 
     /// Start lightweight GPS updates for the map puck / locate button.
     func startLocationUpdates() {
-        locationKeeper.start()
+        locationKeeper.start(allowBackground: isSpoofing)
+    }
+
+    /// Stop background GPS keep-alive when idle so standby power drain stays zero.
+    func stopLocationUpdatesIfIdle() {
+        guard !isSpoofing, status != .connecting else { return }
+        locationKeeper.stop()
+        endBackground()
     }
 
     func startJoystick(pairing: PairingStore) {
@@ -504,7 +514,7 @@ final class SpoofSession: ObservableObject {
         status = .active
         lastError = nil
         beginBackground()
-        locationKeeper.start()
+        locationKeeper.start(allowBackground: true)
         startResend(pairing: pairing)
         startHealth(pairing: pairing)
         if markRecent {
@@ -523,6 +533,10 @@ final class SpoofSession: ObservableObject {
             postDropNotification(error.localizedDescription)
         } else {
             status = .idle
+            endBackground()
+            if UIApplication.shared.applicationState != .active {
+                locationKeeper.stop()
+            }
         }
     }
 

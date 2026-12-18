@@ -22,8 +22,14 @@ struct RootView: View {
             .padding(.bottom, 8)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            switch phase {
+            case .active:
+                session.startLocationUpdates()
                 session.resumePendingQuickStartIfNeeded(pairing: pairing)
+            case .background:
+                session.stopLocationUpdatesIfIdle()
+            default:
+                break
             }
         }
         .sheet(isPresented: $showSettings) {
